@@ -87,8 +87,7 @@ with c1:
     f_bin = st.file_uploader("Assign Locations", type=["xlsx"], key="bin")
 with c2:
     f_res = st.file_uploader("Inventory Balances", type=["xlsx"], key="res")
-f_tpl = st.file_uploader("Template WMS (opsional, jika kosong dipakai template bawaan)", type=["xlsx"], key="tpl")
-
+    
 bins = res = None
 if f_bin:
     bins = read_one("Active BIN", "bin", f_bin, "bin")
@@ -121,7 +120,7 @@ if not ready:
 if st.button("Generate", type="primary", disabled=not ready):
     with st.spinner("Menghitung..."):
         st.session_state["result"] = run_replenishment(bins, res, settings)
-        st.session_state["template"] = f_tpl.getvalue() if f_tpl else open(TEMPLATE_PATH, "rb").read()
+        st.session_state["template"] = open(TEMPLATE_PATH, "rb").read()
 
 result = st.session_state.get("result")
 if result is not None:
@@ -164,10 +163,3 @@ if result is not None:
                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     d3.download_button("Laporan exception & validasi", exception_book(result), "Laporan_Exception.xlsx",
                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-
-st.divider()
-st.markdown(
-    "<div style='text-align:center; color:gray; font-size:0.85rem;'>"
-    "Made with ❤️ by mieayamlovers</div>",
-    unsafe_allow_html=True,
-)
