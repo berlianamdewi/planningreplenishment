@@ -123,7 +123,7 @@ if any(x is not None for x in (bins, res, so, rr)):
         if bins is not None:
             st.write(f"{len(bins):,} baris (DMC, PICK), {bins['item'].nunique():,} SKU. "
                      f"Max Capacity 0/kosong: {int((bins['cap_max'] <= 0).sum())}")
-            st.dataframe(bins.head(100), use_container_width=True)
+            st.dataframe(bins, use_container_width=True)
     with t2:
         if res is not None:
             rx = re.compile(res_pattern)
@@ -135,15 +135,15 @@ if any(x is not None for x in (bins, res, so, rr)):
                   & res["location"].str.upper().map(lambda v: bool(rx.fullmatch(v))))
             st.write(f"{len(res):,} baris, {res['item'].nunique():,} SKU. Bisa dipakai sebagai sumber "
                      f"(OK, ber-LPN, Available>0, bukan damage/catalog): {int(ok.sum()):,}")
-            st.dataframe(res.head(100), use_container_width=True)
+            st.dataframe(res, use_container_width=True)
     with t3:
         if so is not None:
             ex = ", ".join(so_info["excluded_status"]) or "-"
             st.write(f"Qty SO dijumlahkan per SKU. Status yang tidak dipakai: {ex}")
-            st.dataframe(so.head(100), use_container_width=True)
+            st.dataframe(so, use_container_width=True)
     with t4:
         if rr is not None:
-            st.dataframe(rr.head(100), use_container_width=True)
+            st.dataframe(rr, use_container_width=True)
 
 # ---------------- Generate ----------------
 st.subheader("3. Generate replenishment")
