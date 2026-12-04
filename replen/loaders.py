@@ -1,4 +1,5 @@
-"""Pembaca file Excel input: Active BIN dan Reserve (Inventory). Header dideteksi otomatis."""
+"""Pembaca file input: Active BIN, Reserve (Inventory), Sales Order (CSV), dan Running Rate (Excel sales).
+Header dideteksi otomatis berdasarkan nama kolom, bukan posisi kolom."""
 import io
 import re
 
@@ -15,13 +16,13 @@ def norm(x) -> str:
 
 # Nama kolom yang dikenali (sudah dinormalisasi: huruf kecil, tanpa tanda baca).
 SPECS = {
-    "bin": {  # Active BIN: semua baris sudah lokasi PICK
+    "bin": {  # Active BIN: Item and Location (Location mengandung DMC, Location Type PICK)
         "owner": ["owner"],
         "item": ["item", "sku"],
         "loc_type": ["location type"],
         "location": ["location"],
         "cap_max": ["maximum capacity master unit", "maximum capacity", "capacity maximum"],
-        "available": ["available quantity"],
+        "available": ["available quantity", "available"],
     },
     "res": {  # Reserve: data stok per LPN
         "item": ["item", "sku"],
@@ -40,6 +41,11 @@ REQUIRED = {
     "res": ["item", "lot", "location", "lpn", "available", "status"],
 }
 LABEL = {"bin": "Active BIN", "res": "Reserve (Inventory)"}
+
+# Sales Order: hanya 4 status ini yang dihitung sebagai kebutuhan
+SO_STATUSES = {"created externally", "did not allocate", "not started", "released"}
+RR_SHEET = "HPL DMC"
+RR_COLUMN = "rr 13 week"
 
 
 def _detect(raw: pd.DataFrame, kind: str):
@@ -78,7 +84,7 @@ def _clean_text(s: pd.Series) -> pd.Series:
 
 
 def load(data: bytes, kind: str, sheet: str = None) -> pd.DataFrame:
-    """Baca satu file Excel menjadi DataFrame bersih sesuai jenisnya."""
+    """Baca satu file Excel (Active BIN / Reserve) menjadi DataFrame bersih sesuai jenisnya."""
     if sheet is None:
         cands = candidates(data, kind)
         if not cands:
@@ -104,6 +110,11 @@ def load(data: bytes, kind: str, sheet: str = None) -> pd.DataFrame:
         df["available"] = num(df["available"]).fillna(0.0)
         if "loc_type" not in df:
             df["loc_type"] = ""
+        # Aturan Active BIN: Location mengandung DMC dan Location Type PICK
+        df = df[df["location"].str.upper().str.contains("DMC", regex=False)]
+        if (df["loc_type"] != "").any():
+            df = df[df["loc_type"].str.upper().str.contains("PICK", regex=False)]
+        df = df.reset_index(drop=True)
     else:
         df["available"] = num(df["available"]).fillna(0.0)
         df["on_hand"] = num(df["on_hand"]).fillna(0.0) if "on_hand" in df else df["available"]
@@ -116,3 +127,75 @@ def load(data: bytes, kind: str, sheet: str = None) -> pd.DataFrame:
             if c not in df:
                 df[c] = ""
     return df
+
+
+# ---------------------------------------------------------------- Sales Order (data 3)
+def load_so(data: bytes, filename: str = "so.csv"):
+    """Baca Sales Order (CSV atau Excel). Pakai kolom SKU, Qty SO, Status.
+
+    Hanya status Created Externally, Did Not Allocate, Not Started, Released yang dihitung.
+    Return (DataFrame[item, qty_so] sudah dijumlahkan per SKU, info dict).
+    """
+    try:
+        if filename.lower().endswith((".xlsx", ".xls")):
+            raw = pd.read_excel(io.BytesIO(data), dtype=str, keep_default_na=False)
+        else:
+            try:
+                raw = pd.read_csv(io.BytesIO(data), dtype=str, keep_default_na=False, sep=None,
+                                  engine="python", encoding="utf-8-sig")
+            except UnicodeDecodeError:
+                raw = pd.read_csv(io.BytesIO(data), dtype=str, keep_default_na=False, sep=None,
+                                  engine="python", encoding="latin-1")
+    except Exception as e:
+        raise LoaderError(f"File Sales Order tidak bisa dibaca: {e}")
+
+    cols = {norm(c): c for c in raw.columns}
+    missing = [n for n in ("sku", "qty so", "status") if n not in cols]
+    if missing:
+        raise LoaderError("File Sales Order tidak punya kolom: " + ", ".join(m.upper() for m in missing))
+
+    df = pd.DataFrame({
+        "item": _clean_text(raw[cols["sku"]]).str.upper(),
+        "qty_so": num(raw[cols["qty so"]]).fillna(0.0),
+        "status": raw[cols["status"]].map(norm),
+    })
+    df = df[df["item"] != ""]
+    used = df[df["status"].isin(SO_STATUSES)]
+    out = used.groupby("item", as_index=False)["qty_so"].sum()
+    info = {"rows": int(len(df)), "rows_used": int(len(used)), "skus": int(len(out)),
+            "excluded_status": sorted(set(df.loc[~df["status"].isin(SO_STATUSES), "status"]))}
+    return out, info
+
+
+# ---------------------------------------------------------------- Running Rate (data 4)
+def load_rr(data: bytes, sheet: str = RR_SHEET) -> pd.DataFrame:
+    """Baca Excel sales: sheet HPL DMC, kolom Item Code dan RR 13 Week (dicari lewat nama header)."""
+    try:
+        xl = pd.ExcelFile(io.BytesIO(data))
+    except Exception as e:
+        raise LoaderError(f"File Running Rate tidak bisa dibaca: {e}")
+    names = {norm(s): s for s in xl.sheet_names}
+    if norm(sheet) not in names:
+        raise LoaderError(f"Sheet '{sheet}' tidak ditemukan. Sheet yang ada: {', '.join(xl.sheet_names)}")
+    raw = xl.parse(names[norm(sheet)], header=None, dtype=str, keep_default_na=False)
+
+    for i in range(min(15, len(raw))):
+        vals = [norm(v) for v in raw.iloc[i].tolist()]
+        if "item code" in vals and RR_COLUMN in vals:
+            ic, rc = vals.index("item code"), vals.index(RR_COLUMN)
+            body = raw.iloc[i + 1:]
+            df = pd.DataFrame({"item": _clean_text(body.iloc[:, ic]).str.upper(),
+                               "rr": num(body.iloc[:, rc]).fillna(0.0)})
+            df = df[df["item"] != ""].drop_duplicates("item", keep="first").reset_index(drop=True)
+            return df
+    raise LoaderError(f"Sheet '{sheet}' tidak punya kolom 'Item Code' dan 'RR 13 Week' di 15 baris pertama.")
+
+
+def build_demand(rr: pd.DataFrame = None, so: pd.DataFrame = None) -> pd.DataFrame:
+    """Gabung RR dan SO per item. Item yang tidak ada di salah satu sumber dianggap 0."""
+    rr = rr if rr is not None else pd.DataFrame(columns=["item", "rr"])
+    so = so if so is not None else pd.DataFrame(columns=["item", "qty_so"])
+    d = rr.merge(so, on="item", how="outer")
+    d["rr"] = d["rr"].fillna(0.0).astype(float)
+    d["qty_so"] = d["qty_so"].fillna(0.0).astype(float)
+    return d
