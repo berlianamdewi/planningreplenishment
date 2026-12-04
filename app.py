@@ -73,25 +73,12 @@ with st.sidebar:
         help="Task dibagi rata ke semua user di daftar ini. Isi dengan User Key asli di Infor (formatnya email). "
              "Kosongkan jika tidak mau mengisi USERKEYOVERRIDE.")
 
-    with st.expander("Lanjutan: aturan Reserve"):
-        res_pattern = st.text_input(
-            "Pola lokasi (regex)", Settings().reserve_pattern,
-            help="Hanya lokasi yang cocok dengan pola ini yang boleh jadi sumber Reserve. Bawaan: "
-                 "DMC + 2 huruf (AA-ZZ) + angka 01-99 + angka 01-99, contoh DMC.AA.02.01. "
-                 "Otomatis membuang DMC.TAMP, DMC.TEMP.OVL1, PACK.HPLG.6.")
-        excl_txt = st.text_input(
-            "LPN yang dikecualikan jika mengandung (pisah koma)", "DMG, CTL",
-            help="DMG = barang damage, CTL = catalog. Dikecualikan apa pun statusnya (HOLD atau OK).")
-
 users = list(dict.fromkeys(u.strip() for u in users_txt.splitlines() if u.strip()))
-exclude_lpn = [t.strip() for t in excl_txt.split(",") if t.strip()]
 st.sidebar.write(f"Task dibagi ke **{len(users)} orang**" if users else "USERKEYOVERRIDE dikosongkan")
 
-try:
-    re.compile(res_pattern)
-except re.error as e:
-    st.sidebar.error(f"Pola lokasi tidak valid: {e}")
-    st.stop()
+# Aturan Reserve memakai nilai bawaan di engine (tidak ditampilkan di UI)
+res_pattern = Settings().reserve_pattern
+exclude_lpn = Settings().exclude_lpn
 settings = Settings(p1_below=p1, p2_below=p2, wms_priority={1: w1, 2: w2, 3: w3}, users=users,
                     reserve_pattern=res_pattern, exclude_lpn=exclude_lpn)
 
@@ -100,13 +87,13 @@ st.subheader("1. Upload data")
 st.caption("Kebutuhan replenish = Max Capacity - Available + (RR 13 Week + Qty SO)")
 c1, c2, c3, c4 = st.columns(4)
 with c1:
-    f_bin = st.file_uploader("1. Item and Location (Active BIN)", type=["xlsx"], key="bin")
+    f_bin = st.file_uploader("1. Item and Location (Active BIN)", type=["xlsx", "xlsb"], key="bin")
 with c2:
-    f_res = st.file_uploader("2. Inventory Balances (Reserve)", type=["xlsx"], key="res")
+    f_res = st.file_uploader("2. Inventory Balances (Reserve)", type=["xlsx", "xlsb"], key="res")
 with c3:
-    f_so = st.file_uploader("3. Sales Order", type=["csv", "xlsx"], key="so")
+    f_so = st.file_uploader("3. Sales Order", type=["csv", "xlsx", "xlsb"], key="so")
 with c4:
-    f_rr = st.file_uploader("4. Running Rate Sales (sheet HPL DMC)", type=["xlsx"], key="rr")
+    f_rr = st.file_uploader("4. Running Rate Sales (sheet HPL DMC)", type=["xlsx", "xlsb"], key="rr")
 
 bins = res = so = rr = None
 so_info = None
