@@ -2,6 +2,7 @@
 Header dideteksi otomatis berdasarkan nama kolom, bukan posisi kolom."""
 import io
 import re
+import zipfile
 
 import pandas as pd
 
@@ -48,6 +49,30 @@ RR_SHEET = "HPL DMC"
 RR_COLUMN = "rr 13 week"
 
 
+def _is_xlsb(data: bytes) -> bool:
+    """File .xlsb = paket zip yang berisi xl/workbook.bin."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            return "xl/workbook.bin" in z.namelist()
+    except zipfile.BadZipFile:
+        return False
+
+
+def _engine(data: bytes):
+    """Engine pandas: pyxlsb untuk .xlsb, otomatis (openpyxl) untuk .xlsx."""
+    if _is_xlsb(data):
+        try:
+            import pyxlsb  # noqa: F401
+        except ImportError:
+            raise LoaderError("File .xlsb butuh library 'pyxlsb'. Jalankan: pip install pyxlsb")
+        return "pyxlsb"
+    return None
+
+
+def _excel(data: bytes) -> pd.ExcelFile:
+    return pd.ExcelFile(io.BytesIO(data), engine=_engine(data))
+
+
 def _detect(raw: pd.DataFrame, kind: str):
     """Cari baris header dalam 10 baris pertama. Return (index, {field: kolom}) atau None."""
     for i in range(min(10, len(raw))):
@@ -65,7 +90,7 @@ def _detect(raw: pd.DataFrame, kind: str):
 
 def candidates(data: bytes, kind: str) -> list:
     """Nama sheet yang cocok dengan jenis file."""
-    xl = pd.ExcelFile(io.BytesIO(data))
+    xl = _excel(data)
     out = []
     for sh in xl.sheet_names:
         head = xl.parse(sh, header=None, nrows=10, dtype=str, keep_default_na=False)
@@ -94,7 +119,8 @@ def load(data: bytes, kind: str, sheet: str = None) -> pd.DataFrame:
                 f"Periksa nama kolom di baris header."
             )
         sheet = cands[0]
-    raw = pd.read_excel(io.BytesIO(data), sheet_name=sheet, header=None, dtype=str, keep_default_na=False)
+    raw = pd.read_excel(io.BytesIO(data), sheet_name=sheet, header=None, dtype=str, keep_default_na=False,
+                        engine=_engine(data))
     found = _detect(raw, kind)
     if not found:
         raise LoaderError(f"Sheet '{sheet}' tidak punya kolom wajib untuk {LABEL[kind]}.")
@@ -120,6 +146,7 @@ def load(data: bytes, kind: str, sheet: str = None) -> pd.DataFrame:
         df["on_hand"] = num(df["on_hand"]).fillna(0.0) if "on_hand" in df else df["available"]
         df["status"] = df["status"].str.upper()
         # Lot Infor selalu 10 digit (mis. 0000023776). Jika Excel membuang nol di depan, kembalikan.
+        df["lot"] = df["lot"].str.replace(r"\.0+$", "", regex=True)   # xlsb: lot numerik terbaca 6292.0
         short = df["lot"].str.fullmatch(r"\d{1,9}")
         df.loc[short, "lot"] = df.loc[short, "lot"].str.zfill(10)
         df["lot_num"] = num(df["lot"])          # untuk urutan FIFO
@@ -137,8 +164,8 @@ def load_so(data: bytes, filename: str = "so.csv"):
     Return (DataFrame[item, qty_so] sudah dijumlahkan per SKU, info dict).
     """
     try:
-        if filename.lower().endswith((".xlsx", ".xls")):
-            raw = pd.read_excel(io.BytesIO(data), dtype=str, keep_default_na=False)
+        if filename.lower().endswith((".xlsx", ".xls", ".xlsb")):
+            raw = pd.read_excel(io.BytesIO(data), dtype=str, keep_default_na=False, engine=_engine(data))
         else:
             try:
                 raw = pd.read_csv(io.BytesIO(data), dtype=str, keep_default_na=False, sep=None,
@@ -171,7 +198,9 @@ def load_so(data: bytes, filename: str = "so.csv"):
 def load_rr(data: bytes, sheet: str = RR_SHEET) -> pd.DataFrame:
     """Baca Excel sales: sheet HPL DMC, kolom Item Code dan RR 13 Week (dicari lewat nama header)."""
     try:
-        xl = pd.ExcelFile(io.BytesIO(data))
+        xl = _excel(data)
+    except LoaderError:
+        raise
     except Exception as e:
         raise LoaderError(f"File Running Rate tidak bisa dibaca: {e}")
     names = {norm(s): s for s in xl.sheet_names}
