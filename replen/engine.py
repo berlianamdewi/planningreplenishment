@@ -1,7 +1,7 @@
 """Logika replenishment.
 
 Active BIN : rasio = Available / Max Capacity  -> prioritas (< 50% = 1, < 80% = 2, selain itu 3; kode WMS 1 / 5 / 9)
-Total      : RR 13 Week (sheet HPL DMC) + Qty SO (status Created Externally, Did Not Allocate, Not Started, Released)
+Total      : (RR 13 Week / rr_divisor, bawaan 5 = RR per hari) + Qty SO (status Created Externally, Did Not Allocate, Not Started, Released)
 Kebutuhan  : Max Capacity - Available + Total   (tidak dibatasi Max; item tanpa RR dianggap RR 0)
 Reserve    : LPN tidak kosong, Status OK, Available > 0, lokasi berformat DMC.AA.01.01,
              LPN tidak mengandung DMG (damage) atau CTL (catalog); FIFO = Lot terkecil dulu; boleh ambil sebagian
@@ -34,6 +34,8 @@ class Settings:
     reserve_pattern: str = r"^DMC\.[A-Z]{2}\.(0[1-9]|[1-9]\d)\.(0[1-9]|[1-9]\d)$"
     # LPN yang mengandung teks ini tidak boleh jadi sumber (DMG = damage, CTL = catalog), apa pun statusnya
     exclude_lpn: list = field(default_factory=lambda: ["DMG", "CTL"])
+    # RR 13 Week adalah angka per minggu; dibagi 5 (hari kerja) saat generate supaya jadi RR per hari
+    rr_divisor: float = 5.0
 
 
 @dataclass
@@ -132,10 +134,11 @@ def run_replenishment(bins: pd.DataFrame, res: pd.DataFrame, s: Settings = None,
     dup_seen = set()
     for r in bins.itertuples(index=False):
         rr, so = dem.get(r.item.upper(), (0.0, 0.0))      # tidak ada di RR / SO = 0
-        total = rr + so
+        rr_day = rr / s.rr_divisor if s.rr_divisor else rr   # RR per hari
+        total = rr_day + so
         base = {"Owner": r.owner, "Item": r.item, "Location BIN": r.location,
                 "Max Cap": r.cap_max, "Stock BIN Active": r.available,
-                "RR 13 Week": _q(rr), "Qty SO": _q(so), "Total (RR+SO)": _q(total)}
+                "RR 13 Week": _q(rr), "RR per Hari": _q(round(rr_day, 4)), "Qty SO": _q(so), "Total (RR/hari+SO)": _q(round(total, 4))}
         if r.item in dup_items:
             anomalies += 1
             rows.append({**base, "Status": "Anomali: SKU lebih dari 1 baris Active BIN", "Keterangan": r.location})
@@ -199,7 +202,7 @@ def run_replenishment(bins: pd.DataFrame, res: pd.DataFrame, s: Settings = None,
         if so > 0:
             no_bin_so += 1
         add_exc("", k, "Ada kebutuhan (RR/SO) tapi tidak ada Active BIN (DMC, PICK)",
-                f"RR {rr:g}, Qty SO {so:g}", "Error" if so > 0 else "Peringatan")
+                f"RR 13 Week {rr:g}, Qty SO {so:g}", "Error" if so > 0 else "Peringatan")
     if dem:
         add_val("Item ber-Qty SO yang tidak punya Active BIN", no_bin_so, "Error", "Tidak bisa dibuat task, lihat Exception.")
 
@@ -237,7 +240,7 @@ def run_replenishment(bins: pd.DataFrame, res: pd.DataFrame, s: Settings = None,
             r_["Status"], r_["Qty Task"], r_["Jumlah Task"] = "Gagal: validasi internal", 0, 0
 
     cols = ["Owner", "Item", "Location BIN", "Max Cap", "Stock BIN Active", "Stock BIN Reserved",
-            "RR 13 Week", "Qty SO", "Total (RR+SO)",
+            "RR 13 Week", "RR per Hari", "Qty SO", "Total (RR/hari+SO)",
             "% Active/Max", "Prioritas", "Kebutuhan Replenish", "Qty Task", "Kekurangan", "Jumlah Task",
             "Status", "Keterangan"]
     report = pd.DataFrame(rows).reindex(columns=cols)
