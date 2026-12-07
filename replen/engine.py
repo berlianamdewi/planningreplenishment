@@ -1,9 +1,9 @@
 """Logika replenishment.
 
-Active BIN : rasio = Available / Max Capacity  -> prioritas (< 50% = 1, < 80% = 2, selain itu 3; kode WMS 1 / 5 / 9)
+Active BIN : rasio = On Hand / Max Capacity  -> prioritas (< 50% = 1, < 80% = 2, selain itu 3; kode WMS 1 / 5 / 9)
 Total      : (RR 13 Week / rr_divisor, bawaan 5 = RR per hari) + Qty SO (status Created Externally, Did Not Allocate, Not Started, Released)
-Kebutuhan  : Max Capacity - Available + Total   (tidak dibatasi Max; item tanpa RR dianggap RR 0)
-Reserve    : LPN tidak kosong, Status OK, Available > 0, lokasi berformat DMC.AA.01.01,
+Kebutuhan  : Max Capacity - On Hand + Total   (tidak dibatasi Max; item tanpa RR dianggap RR 0)
+Reserve    : LPN tidak kosong, Status OK, On Hand > 0, lokasi berformat DMC.AA.01.01,
              LPN tidak mengandung DMG (damage) atau CTL (catalog); FIFO = Lot terkecil dulu; boleh ambil sebagian
 Operator   : SKU dibagi ke beberapa user (kolom USERKEYOVERRIDE): 1 SKU = 1 orang, beban seimbang per prioritas
 """
@@ -85,7 +85,7 @@ def bagi_user(td: pd.DataFrame, users: list) -> pd.Series:
 
 def run_replenishment(bins: pd.DataFrame, res: pd.DataFrame, s: Settings = None,
                       demand: pd.DataFrame = None) -> Result:
-    """demand: DataFrame kolom item, rr, qty_so (dari loaders.build_demand). None = Total 0 (Max - Available saja)."""
+    """demand: DataFrame kolom item, rr, qty_so (dari loaders.build_demand). None = Total 0 (Max - On Hand saja)."""
     s = s or Settings()
     exc, vals = [], []
 
@@ -102,7 +102,7 @@ def run_replenishment(bins: pd.DataFrame, res: pd.DataFrame, s: Settings = None,
         dem = {str(k).upper(): (float(a), float(b))
                for k, a, b in zip(demand["item"], demand["rr"], demand["qty_so"])}
 
-    # ---------- Sumber Reserve: LPN tidak kosong, Status OK, Available > 0, bukan damage/catalog ----------
+    # ---------- Sumber Reserve: LPN tidak kosong, Status OK, On Hand > 0, bukan damage/catalog ----------
     is_ok = res["status"].eq(s.ok_status.upper())
     has_lpn = res["lpn"] != ""
     lpn_up = res["lpn"].str.upper()
@@ -111,7 +111,7 @@ def run_replenishment(bins: pd.DataFrame, res: pd.DataFrame, s: Settings = None,
         bad_lpn |= lpn_up.str.contains(token.upper(), regex=False)
     rx = re.compile(s.reserve_pattern)
     loc_ok = res["location"].str.upper().map(lambda v: bool(rx.fullmatch(v)))   # lokasi boleh jadi Reserve
-    usable = res[is_ok & has_lpn & loc_ok & ~bad_lpn & (res["available"] > 0)]
+    usable = res[is_ok & has_lpn & loc_ok & ~bad_lpn & (res["on_hand"] > 0)]
     usable = usable.sort_values(["item", "lot_num", "lot", "location", "lpn"], na_position="last")  # FIFO
     res_by = {k: g for k, g in usable.groupby("item", sort=False)}
 
@@ -137,7 +137,7 @@ def run_replenishment(bins: pd.DataFrame, res: pd.DataFrame, s: Settings = None,
         rr_day = rr / s.rr_divisor if s.rr_divisor else rr   # RR per hari
         total = rr_day + so
         base = {"Owner": r.owner, "Item": r.item, "Location BIN": r.location,
-                "Max Cap": r.cap_max, "Stock BIN Active": r.available,
+                "Max Cap": r.cap_max, "Stock BIN Active": r.on_hand,
                 "RR 13 Week": _q(rr), "RR per Hari": _q(round(rr_day, 4)), "Qty SO": _q(so), "Total (RR/hari+SO)": _q(round(total, 4))}
         if r.item in dup_items:
             anomalies += 1
@@ -152,9 +152,9 @@ def run_replenishment(bins: pd.DataFrame, res: pd.DataFrame, s: Settings = None,
             add_exc(r.owner, r.item, "Max Capacity kosong/0", r.location, "Peringatan")
             continue
 
-        ratio = r.available / r.cap_max
+        ratio = r.on_hand / r.cap_max
         p = prioritas(ratio, s)
-        need = r.cap_max - r.available + total              # Max - Available + (RR + SO), tidak di-cap
+        need = r.cap_max - r.on_hand + total              # Max - On Hand + (RR + SO), tidak di-cap
         need = math.ceil(need - 1e-9) if need > 0 else 0    # RR bisa pecahan; qty task dibulatkan ke atas
         base.update({"% Active/Max": ratio, "Prioritas": f"Prioritas {p}", "Kebutuhan Replenish": _q(need)})
         if need <= 0:
@@ -170,18 +170,18 @@ def run_replenishment(bins: pd.DataFrame, res: pd.DataFrame, s: Settings = None,
             rows.append({**base, "Status": "Gagal: tidak ada stok Reserve", "Qty Task": 0, "Jumlah Task": 0,
                          "Kekurangan": _q(need)})
             add_exc(r.owner, r.item, "Tidak ada stok Reserve yang bisa diambil",
-                    f"Kebutuhan {need:g}; Reserve valid (OK, ber-LPN, bukan damage/catalog, Available>0) = 0")
+                    f"Kebutuhan {need:g}; Reserve valid (OK, ber-LPN, bukan damage/catalog, On Hand>0) = 0")
             continue
 
-        base["Stock BIN Reserved"] = float(grp["available"].sum())
+        base["Stock BIN Reserved"] = float(grp["on_hand"].sum())
         sisa, n_task = float(need), 0
         for l in grp.itertuples():                    # LPN FIFO (Lot terkecil dulu), boleh ambil sebagian
             if sisa <= 0:
                 break
-            take = min(sisa, float(l.available))
+            take = min(sisa, float(l.on_hand))
             tasks.append({"STORERKEY": r.owner, "SKU": r.item, "FROMLOC": l.location, "LOT": l.lot,
                           "FROMID": l.lpn, "TOLOC": r.location, "QTY": _q(take),
-                          "_prio": p, "_avail": float(l.available), "_lot": l.lot_num})
+                          "_prio": p, "_avail": float(l.on_hand), "_lot": l.lot_num})
             sisa -= take
             n_task += 1
         qty = float(need) - sisa
@@ -228,9 +228,9 @@ def run_replenishment(bins: pd.DataFrame, res: pd.DataFrame, s: Settings = None,
         wms, td = wms[~miss].reset_index(drop=True), td[~miss].reset_index(drop=True)
 
         detail = td.assign(Prioritas=td["_prio"].map(lambda p: f"Prioritas {p}")).rename(
-            columns={"_avail": "Available LPN"})[
+            columns={"_avail": "On Hand LPN"})[
             ["Prioritas", "STORERKEY", "SKU", "FROMLOC", "LOT", "FROMID", "TOLOC", "QTY",
-             "USERKEYOVERRIDE", "Available LPN"]]
+             "USERKEYOVERRIDE", "On Hand LPN"]]
     else:
         add_val("Task dengan kolom wajib WMS kosong", 0, "Error")
 
