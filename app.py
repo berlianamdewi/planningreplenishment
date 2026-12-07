@@ -67,6 +67,10 @@ with st.sidebar:
     w1 = st.text_input("Prioritas 1", "1")
     w2 = st.text_input("Prioritas 2", "5")
     w3 = st.text_input("Prioritas 3", "9")
+    st.caption("Running Rate")
+    rr_div = st.number_input("RR 13 Week dibagi", min_value=1.0, value=5.0, step=1.0,
+                             help="RR 13 Week adalah angka per minggu. Dibagi 5 (hari kerja) saat generate "
+                                  "supaya jadi kebutuhan per hari. Isi 1 kalau tidak mau dibagi.")
     st.caption("Pembagian task (kolom USERKEYOVERRIDE)")
     users_txt = st.text_area(
         "User Key operator, satu per baris", "ferdiana@taco.co.id", height=130,
@@ -80,11 +84,11 @@ st.sidebar.write(f"Task dibagi ke **{len(users)} orang**" if users else "USERKEY
 res_pattern = Settings().reserve_pattern
 exclude_lpn = Settings().exclude_lpn
 settings = Settings(p1_below=p1, p2_below=p2, wms_priority={1: w1, 2: w2, 3: w3}, users=users,
-                    reserve_pattern=res_pattern, exclude_lpn=exclude_lpn)
+                    reserve_pattern=res_pattern, exclude_lpn=exclude_lpn, rr_divisor=rr_div)
 
 # ---------------- Upload ----------------
 st.subheader("1. Upload data")
-st.caption("Kebutuhan replenish = Max Capacity - Available + (RR 13 Week + Qty SO)")
+st.caption("Kebutuhan replenish = Max Capacity - Available + (RR 13 Week / 5 + Qty SO)")
 c1, c2, c3, c4 = st.columns(4)
 with c1:
     f_bin = st.file_uploader("1. Item and Location (Active BIN)", type=["xlsx", "xlsb"], key="bin")
