@@ -60,14 +60,13 @@ def read_one(label, kind, uploaded, key):
 # ---------------- Sidebar: pengaturan ----------------
 with st.sidebar:
     st.header("Pengaturan")
-    st.caption("Prioritas dihitung dari Available / Maximum Capacity")
+    st.caption("Prioritas dihitung dari On Hand / Maximum Capacity")
     p1 = st.slider("Prioritas 1 jika rasio di bawah", 0.0, 1.0, 0.5, 0.05)
     p2 = st.slider("Prioritas 2 jika rasio di bawah", 0.0, 1.0, 0.8, 0.05)
     st.caption("Nilai PRIORITY di file WMS")
     w1 = st.text_input("Prioritas 1", "1")
     w2 = st.text_input("Prioritas 2", "5")
     w3 = st.text_input("Prioritas 3", "9")
-    st.caption("Running Rate")
     st.caption("Pembagian task (kolom USERKEYOVERRIDE)")
     users_txt = st.text_area(
         "User Key operator, satu per baris", "ferdiana@taco.co.id", height=130,
@@ -81,11 +80,11 @@ st.sidebar.write(f"Task dibagi ke **{len(users)} orang**" if users else "USERKEY
 res_pattern = Settings().reserve_pattern
 exclude_lpn = Settings().exclude_lpn
 settings = Settings(p1_below=p1, p2_below=p2, wms_priority={1: w1, 2: w2, 3: w3}, users=users,
-                    reserve_pattern=res_pattern, exclude_lpn=exclude_lpn, rr_divisor=rr_div)
+                    reserve_pattern=res_pattern, exclude_lpn=exclude_lpn)
 
 # ---------------- Upload ----------------
 st.subheader("1. Upload data")
-st.caption("Kebutuhan replenish = Max Capacity - Available + (RR 13 Week / 5 + Qty SO)")
+st.caption("Kebutuhan replenish = Max Capacity - On Hand + (RR 13 Week / 5 + Qty SO)")
 c1, c2, c3, c4 = st.columns(4)
 with c1:
     f_bin = st.file_uploader("1. Item and Location (Active BIN)", type=["xlsx", "xlsb"], key="bin")
@@ -132,10 +131,10 @@ if any(x is not None for x in (bins, res, so, rr)):
             bad = pd.Series(False, index=res.index)
             for t in exclude_lpn:
                 bad |= lpn_up.str.contains(t.upper(), regex=False)
-            ok = ((res["status"] == "OK") & (res["lpn"] != "") & (res["available"] > 0) & ~bad
+            ok = ((res["status"] == "OK") & (res["lpn"] != "") & (res["on_hand"] > 0) & ~bad
                   & res["location"].str.upper().map(lambda v: bool(rx.fullmatch(v))))
             st.write(f"{len(res):,} baris, {res['item'].nunique():,} SKU. Bisa dipakai sebagai sumber "
-                     f"(OK, ber-LPN, Available>0, bukan damage/catalog): {int(ok.sum()):,}")
+                     f"(OK, ber-LPN, On Hand>0, bukan damage/catalog): {int(ok.sum()):,}")
             st.dataframe(res, use_container_width=True)
     with t3:
         if so is not None:
@@ -153,7 +152,7 @@ if not ready:
     st.info("Upload minimal data Active BIN dan Reserve untuk memulai.")
 elif so is None or rr is None:
     miss = " dan ".join(n for n, d in (("Sales Order", so), ("Running Rate", rr)) if d is None)
-    st.warning(f"{miss} belum diupload, jadi dianggap 0. Kebutuhan hanya Max Capacity - Available.")
+    st.warning(f"{miss} belum diupload, jadi dianggap 0. Kebutuhan hanya Max Capacity - On Hand.")
 if st.button("Generate", type="primary", disabled=not ready):
     with st.spinner("Menghitung..."):
         demand = loaders.build_demand(rr, so) if (rr is not None or so is not None) else None
