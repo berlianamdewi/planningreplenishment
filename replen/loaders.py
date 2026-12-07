@@ -23,7 +23,7 @@ SPECS = {
         "loc_type": ["location type"],
         "location": ["location"],
         "cap_max": ["maximum capacity master unit", "maximum capacity", "capacity maximum"],
-        "available": ["available quantity", "available"],
+        "on_hand": ["on hand quantity", "on hand", "onhand"],
     },
     "res": {  # Reserve: data stok per LPN
         "item": ["item", "sku"],
@@ -32,14 +32,13 @@ SPECS = {
         "location": ["location"],
         "lpn": ["lpn"],
         "on_hand": ["on hand"],
-        "available": ["available"],
         "status": ["status"],
         "owner": ["owner"],
     },
 }
 REQUIRED = {
-    "bin": ["owner", "item", "location", "cap_max", "available"],
-    "res": ["item", "lot", "location", "lpn", "available", "status"],
+    "bin": ["owner", "item", "location", "cap_max", "on_hand"],
+    "res": ["item", "lot", "location", "lpn", "on_hand", "status"],
 }
 LABEL = {"bin": "Active BIN", "res": "Reserve (Inventory)"}
 
@@ -133,7 +132,7 @@ def load(data: bytes, kind: str, sheet: str = None) -> pd.DataFrame:
 
     if kind == "bin":
         df["cap_max"] = num(df["cap_max"]).fillna(0.0)
-        df["available"] = num(df["available"]).fillna(0.0)
+        df["on_hand"] = num(df["on_hand"]).fillna(0.0)      # sisa stok di bin pick = On Hand
         if "loc_type" not in df:
             df["loc_type"] = ""
         # Aturan Active BIN: Location mengandung DMC dan Location Type PICK
@@ -142,8 +141,7 @@ def load(data: bytes, kind: str, sheet: str = None) -> pd.DataFrame:
             df = df[df["loc_type"].str.upper().str.contains("PICK", regex=False)]
         df = df.reset_index(drop=True)
     else:
-        df["available"] = num(df["available"]).fillna(0.0)
-        df["on_hand"] = num(df["on_hand"]).fillna(0.0) if "on_hand" in df else df["available"]
+        df["on_hand"] = num(df["on_hand"]).fillna(0.0)      # stok reserve = On Hand
         df["status"] = df["status"].str.upper()
         # Lot Infor selalu 10 digit (mis. 0000023776). Jika Excel membuang nol di depan, kembalikan.
         df["lot"] = df["lot"].str.replace(r"\.0+$", "", regex=True)   # xlsb: lot numerik terbaca 6292.0
