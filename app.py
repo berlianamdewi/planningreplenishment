@@ -68,9 +68,6 @@ with st.sidebar:
     w2 = st.text_input("Prioritas 2", "5")
     w3 = st.text_input("Prioritas 3", "9")
     st.caption("Running Rate")
-    rr_div = st.number_input("RR 13 Week dibagi", min_value=1.0, value=5.0, step=1.0,
-                             help="RR 13 Week adalah angka per minggu. Dibagi 5 (hari kerja) saat generate "
-                                  "supaya jadi kebutuhan per hari. Isi 1 kalau tidak mau dibagi.")
     st.caption("Pembagian task (kolom USERKEYOVERRIDE)")
     users_txt = st.text_area(
         "User Key operator, satu per baris", "ferdiana@taco.co.id", height=130,
